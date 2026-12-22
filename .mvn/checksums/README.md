@@ -2,7 +2,8 @@
 
 `checksums.sha256` lists the expected SHA-256 of every file Maven downloads for this build: dependencies, plugins and
 their POMs. Maven compares each file with the list and fails the build when a file differs or is not listed. The settings
-are in [`../maven.config`](../maven.config).
+are in [`../maven.config`](../maven.config), which also makes Maven retry for longer when Maven Central limits the CI jobs
+(HTTP 429).
 
 After changing a dependency or plugin version, record the new files with JDK 17:
 
