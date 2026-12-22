@@ -26,11 +26,15 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import reactor.test.scheduler.VirtualTimeScheduler;
+import reactor.util.concurrent.Queues;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -160,35 +164,64 @@ class RequestQueueTest {
 
     @Test
     void whenTaskWaits() {
-        RequestQueue queue = new RequestQueue();
-        AtomicInteger actions = new AtomicInteger();
+        Duration time = Duration.ofSeconds(1);
+        VirtualTimeScheduler clock = VirtualTimeScheduler.getOrSet();
 
-        queue.whenTaskWaits(actions::incrementAndGet);
-        submit(queue);
-        submit(queue);
-        assertThat(actions).as("an idle queue has no exchange to wait for").hasValue(0);
+        try {
+            RequestQueue queue = new RequestQueue();
+            AtomicInteger actions = new AtomicInteger();
 
-        queue.whenTaskWaits(actions::incrementAndGet);
-        assertThat(actions).as("a task waits already").hasValue(1);
+            queue.whenTaskWaits(time, actions::incrementAndGet);
+            submit(queue, false);
+            submit(queue, false);
+            clock.advanceTimeBy(time);
+            assertThat(actions).as("an idle queue has no exchange to wait for").hasValue(0);
 
-        queue.run();
-        queue.whenTaskWaits(actions::incrementAndGet);
-        assertThat(actions).as("no task waits yet").hasValue(1);
-        submit(queue);
-        submit(queue);
-        assertThat(actions).as("runs once").hasValue(2);
+            queue.whenTaskWaits(time, actions::incrementAndGet);
+            clock.advanceTimeBy(time.minusMillis(1));
+            assertThat(actions).as("the waiting task has not waited long enough").hasValue(0);
+            clock.advanceTimeBy(Duration.ofMillis(1));
+            assertThat(actions).hasValue(1);
 
-        queue.run();
-        queue.run();
-        queue.whenTaskWaits(actions::incrementAndGet);
-        queue.run();
-        submit(queue);
-        submit(queue);
-        assertThat(actions).as("the exchange ended before another task waited").hasValue(2);
+            queue.run();
+            queue.whenTaskWaits(time, actions::incrementAndGet);
+            submit(queue, true);
+            clock.advanceTimeBy(time.multipliedBy(2));
+            assertThat(actions).as("an abandoned task does not count").hasValue(1);
+            submit(queue, false);
+            submit(queue, false);
+            clock.advanceTimeBy(time.multipliedBy(2));
+            assertThat(actions).as("runs once").hasValue(2);
+
+            queue.run();
+            queue.run();
+            queue.run();
+            queue.whenTaskWaits(time, actions::incrementAndGet);
+            queue.run();
+            submit(queue, false);
+            submit(queue, false);
+            clock.advanceTimeBy(time);
+            assertThat(actions).as("the exchange ended before another task waited").hasValue(2);
+        } finally {
+            VirtualTimeScheduler.reset();
+        }
     }
 
-    private static void submit(RequestQueue queue) {
-        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(sink, 1))).subscribe();
+    @Test
+    void rejectsTaskWhenFull() {
+        RequestQueue queue = new RequestQueue();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+
+        for (int i = 0; i <= Queues.SMALL_BUFFER_SIZE; i++) {
+            submit(queue, false);
+        }
+        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(sink, 1))).subscribe(it -> { }, error::set);
+
+        assertThat(error.get()).isInstanceOf(IllegalStateException.class).hasMessage("Request queue is full");
+    }
+
+    private static void submit(RequestQueue queue, boolean abandoned) {
+        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(sink, 1, () -> abandoned))).subscribe();
     }
 
     @Test

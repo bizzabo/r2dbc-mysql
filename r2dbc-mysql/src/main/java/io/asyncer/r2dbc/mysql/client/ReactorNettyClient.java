@@ -44,6 +44,7 @@ import reactor.netty.FutureMono;
 import reactor.util.context.Context;
 import reactor.util.context.ContextView;
 
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.BiConsumer;
@@ -236,15 +237,17 @@ final class ReactorNettyClient implements Client {
     }
 
     @Override
-    public void whenExchangeWaits(Runnable action) {
+    public void whenExchangeWaits(Duration time, Runnable action) {
+        requireNonNull(time, "time must not be null");
         requireNonNull(action, "action must not be null");
 
-        requestQueue.whenTaskWaits(action);
+        requestQueue.whenTaskWaits(time, action);
     }
 
     private <T> Flux<T> executeQueuedExchange(Flux<T> responses, Runnable dispose, Runnable cancel) {
+        AtomicBoolean cancelled = new AtomicBoolean();
         Mono<Void> acquire = Mono.<Void>create(sink ->
-            requestQueue.submit(RequestTask.wrap(sink, null))
+            requestQueue.submit(RequestTask.wrap(sink, null, cancelled::get))
         ).doOnError(ignored -> dispose.run());
 
         Flux<T> exchange = responses.doOnTerminate(() -> {
@@ -255,7 +258,10 @@ final class ReactorNettyClient implements Client {
         // Cancellation must drain acquisition as well as responses to avoid losing an active queue slot.
         return OperatorUtils.discardOnCancel(acquire.thenMany(exchange))
             .doOnDiscard(ReferenceCounted.class, ReferenceCounted::release)
-            .doOnCancel(cancel);
+            .doOnCancel(() -> {
+                cancelled.set(true);
+                cancel.run();
+            });
     }
 
     @Override

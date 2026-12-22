@@ -26,10 +26,8 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
 import org.reactivestreams.Subscription;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SynchronousSink;
-import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Splits the messages of one exchange into results with {@link Flux#windowUntil}, and makes sure that the exchange
@@ -123,8 +121,7 @@ final class ResultSplitter {
         }
 
         if (receiving) {
-            client.whenExchangeWaits(() -> Schedulers.parallel()
-                .schedule(this::discardUnread, UNREAD_RESULT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS));
+            client.whenExchangeWaits(UNREAD_RESULT_TIMEOUT, this::discardUnread);
         } else {
             // windowUntil can miss a cancellation that arrives while it is requesting or emitting.
             exchange.cancel();

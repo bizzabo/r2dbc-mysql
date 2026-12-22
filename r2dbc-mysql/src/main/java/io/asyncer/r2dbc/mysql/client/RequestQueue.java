@@ -17,13 +17,18 @@
 package io.asyncer.r2dbc.mysql.client;
 
 import org.jetbrains.annotations.Nullable;
+import reactor.core.scheduler.Schedulers;
 import reactor.util.concurrent.Queues;
 
+import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 abstract class LeftPadding {
 
@@ -62,14 +67,17 @@ abstract class ActiveStatus extends LeftPadding {
  */
 final class RequestQueue extends ActiveStatus implements Runnable {
 
-    private final Queue<RequestTask<?>> queue = Queues.<RequestTask<?>>small().get();
+    /**
+     * Tasks that wait for the current exchange, at most {@link Queues#SMALL_BUFFER_SIZE}. Guarded by {@link #lock}.
+     */
+    private final Queue<RequestTask<?>> queue = new ArrayDeque<>();
 
     private final ReentrantLock lock = new ReentrantLock();
 
     /**
      * What to do when a task starts to wait for the current exchange. Guarded by {@link #lock}.
      */
-    private final List<Runnable> waitingActions = new ArrayList<>();
+    private final List<Consumer<RequestTask<?>>> waitingActions = new ArrayList<>();
 
     @Nullable
     private volatile RuntimeException disposed;
@@ -119,7 +127,7 @@ final class RequestQueue extends ActiveStatus implements Runnable {
     <T> void submit(RequestTask<T> task) {
         RuntimeException rejected = null;
         // Not null if the task has to wait.
-        List<Runnable> actions = null;
+        List<Consumer<RequestTask<?>>> actions = null;
 
         lock.lock();
         try {
@@ -128,7 +136,8 @@ final class RequestQueue extends ActiveStatus implements Runnable {
             } else if (status != ACTIVE) {
                 // The queue is always empty when it is idle, so the task can run directly.
                 status = ACTIVE;
-            } else if (queue.offer(task)) {
+            } else if (queue.size() < Queues.SMALL_BUFFER_SIZE) {
+                queue.add(task);
                 actions = new ArrayList<>(waitingActions);
                 waitingActions.clear();
             } else {
@@ -144,7 +153,7 @@ final class RequestQueue extends ActiveStatus implements Runnable {
         }
 
         if (actions != null) {
-            actions.forEach(Runnable::run);
+            actions.forEach(action -> action.accept(task));
             return;
         }
 
@@ -157,27 +166,47 @@ final class RequestQueue extends ActiveStatus implements Runnable {
     }
 
     /**
-     * Runs an action once a task waits for the current exchange: immediately if one waits already, never if the
-     * current exchange ends first.
+     * Runs an action once a task has waited for the current exchange for the given time. Abandoned tasks don't count.
+     * Does nothing if the current exchange ends before a task waits. It may have ended when the action runs.
      *
+     * @param time   how long the task has to wait
      * @param action the action, must not block
      */
-    void whenTaskWaits(Runnable action) {
+    void whenTaskWaits(Duration time, Runnable action) {
+        RequestTask<?> waiting = null;
+
         lock.lock();
         try {
             if (status != ACTIVE) {
                 return;
             }
 
-            if (queue.isEmpty()) {
-                waitingActions.add(action);
+            for (RequestTask<?> task : queue) {
+                if (!task.isAbandoned()) {
+                    waiting = task;
+                    break;
+                }
+            }
+
+            if (waiting == null) {
+                waitingActions.add(task -> runAfterWaiting(task, time, action));
                 return;
             }
         } finally {
             lock.unlock();
         }
 
-        action.run();
+        runAfterWaiting(waiting, time, action);
+    }
+
+    private void runAfterWaiting(RequestTask<?> task, Duration time, Runnable action) {
+        Schedulers.parallel().schedule(() -> {
+            if (task.isAbandoned()) {
+                whenTaskWaits(time, action);
+            } else {
+                action.run();
+            }
+        }, time.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /**

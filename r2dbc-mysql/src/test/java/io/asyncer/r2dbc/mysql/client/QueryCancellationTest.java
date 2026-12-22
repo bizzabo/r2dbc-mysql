@@ -259,6 +259,38 @@ class QueryCancellationTest {
     }
 
     @Test
+    void unreadResultIsKeptWhenWaitingQueryWasCancelled() {
+        Flux<ServerMessage> result = takeFirstResult();
+        serverSendsRows(LARGE);
+        client.exchange(ExchangeableTestSupport.simpleQuery("SELECT 3")).subscribe().dispose();
+        serverSends(DONE);
+        time.advanceTimeBy(Duration.ofMinutes(1));
+
+        StepVerifier.create(result.doOnNext(ReferenceCountUtil::release))
+            .expectNextCount(LARGE + 2)
+            .verifyComplete();
+        assertNextQueryRuns();
+    }
+
+    @Test
+    void timeoutStartsAgainWhenWaitingQueryWasCancelled() {
+        takeFirstResult();
+        serverSendsRows(LARGE);
+        Disposable cancelled = client.exchange(ExchangeableTestSupport.simpleQuery("SELECT 3")).subscribe();
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT.minusMillis(1));
+        cancelled.dispose();
+        assertNextQueryWaits();
+        serverSends(DONE);
+        int before = sent.size();
+
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT.minusMillis(1));
+        assertThat(sent).as("the next query has not waited long enough").hasSize(before);
+
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT);
+        assertNextQueryRan();
+    }
+
+    @Test
     void resultReadInTimeIsNotDiscarded() {
         Flux<ServerMessage> result = takeFirstResult();
         serverSendsRows(LARGE);
