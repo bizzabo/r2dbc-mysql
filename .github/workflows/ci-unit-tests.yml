@@ -48,3 +48,8 @@ jobs:
             set +o pipefail
       - name: ensure no leaks
         run: ./.github/scripts/ensure_no_leak.sh test.log
+      # Integration tests need more Maven plugins than unit tests. Without this step, each of their jobs downloads them
+      # again, because pull requests start from the cache that this workflow saves on master.
+      - name: Add the remaining Maven plugins to the cache
+        if: github.event_name == 'push'
+        run: ./mvnw -B verify -DskipTests -Dmaven.javadoc.skip=true
