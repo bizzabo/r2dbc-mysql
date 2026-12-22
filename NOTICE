@@ -1,0 +1,10 @@
+r2dbc-mysql (Bizzabo patched fork)
+
+This product is a modified version of r2dbc-mysql
+(https://github.com/asyncer-io/r2dbc-mysql), developed by asyncer.io projects
+and its contributors, and licensed under the Apache License, Version 2.0.
+
+Modified by Bizzabo. The changes are listed in README.md and in the commit
+history of https://github.com/bizzabo/r2dbc-mysql.
+
+This fork is not affiliated with or endorsed by asyncer.io.
