@@ -68,6 +68,9 @@ jobs:
           path: staging
       - name: Get temporary AWS credentials
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        env:
+          # The action prints this ID. GitHub hides it in the log because it is a secret. A new role has a new ID.
+          MAVEN_PUBLISH_ROLE_ID: ${{ secrets.MAVEN_PUBLISH_ROLE_ID }}
         with:
           role-to-assume: ${{ secrets.MAVEN_PUBLISH_ROLE_ARN }}
           aws-region: ${{ secrets.MAVEN_S3_REGION }}
