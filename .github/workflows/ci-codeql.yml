@@ -53,6 +53,10 @@ jobs:
       actions: read
       contents: read
 
+    env:
+      # CodeQL adds its own Maven plugin, which is not listed in .mvn/checksums. Files that are listed are still verified.
+      MAVEN_ARGS: -Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=false
+
     strategy:
       fail-fast: false
       matrix:
