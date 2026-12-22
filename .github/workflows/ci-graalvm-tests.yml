@@ -15,6 +15,9 @@
 name: Native Image Build Test
 
 on:
+  # Runs on master save the Maven cache that new pull requests start from.
+  push:
+    branches: ["master"]
   pull_request:
     branches: ["master"]
   workflow_dispatch:
