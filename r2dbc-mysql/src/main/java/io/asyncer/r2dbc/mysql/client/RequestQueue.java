@@ -19,6 +19,8 @@ package io.asyncer.r2dbc.mysql.client;
 import org.jetbrains.annotations.Nullable;
 import reactor.util.concurrent.Queues;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.locks.ReentrantLock;
@@ -53,6 +55,10 @@ abstract class ActiveStatus extends LeftPadding {
  * Drains queued commands on exchange completion if there are queued commands or disable active flag.
  * <p>
  * It should discard all tasks when it is discarded by connection.
+ * <p>
+ * Tasks are submitted by any thread, but {@link #queue} supports a single producer and a single consumer. Every change
+ * of {@link #status} and every access to {@link #queue} is therefore guarded by {@link #lock}. Tasks run and are
+ * cancelled outside the lock, because both call subscriber code.
  */
 final class RequestQueue extends ActiveStatus implements Runnable {
 
@@ -69,28 +75,33 @@ final class RequestQueue extends ActiveStatus implements Runnable {
     @Override
     public void run() {
         for (;;) {
-            RequestTask<?> task = queue.poll();
-            final int status = this.status;
+            RequestTask<?> task;
 
-            if (task == null) {
-                // Queue was empty, set it to idle if it is not disposed.
-                if (status != ACTIVE || STATUS_UPDATER.compareAndSet(this, ACTIVE, IDLE) && queue.isEmpty()) {
+            lock.lock();
+            try {
+                if (status == DISPOSE) {
+                    // All waiting tasks are cancelled by dispose().
                     return;
                 }
-            } else if (status == DISPOSE) {
-                // Cancel and no need clear queue because it should be cleared by other one.
-                task.cancel(requireDisposed());
-                return;
-            } else {
-                task.run();
-                // The execution of a canceled task would result in a stall of the request queue.
-                // refer: https://github.com/asyncer-io/r2dbc-mysql/issues/114
-                if (!task.isCancelled()) {
+
+                task = queue.poll();
+
+                if (task == null) {
+                    status = IDLE;
                     return;
+                }
+            } finally {
+                lock.unlock();
+            }
+
+            task.run();
+            // The execution of a canceled task would result in a stall of the request queue.
+            // refer: https://github.com/asyncer-io/r2dbc-mysql/issues/114
+            if (!task.isCancelled()) {
+                return;
             }
         }
     }
-}
 
     /**
      * Submit an exchange task. If the queue is inactive, it will execute directly instead of queuing.
@@ -100,31 +111,35 @@ final class RequestQueue extends ActiveStatus implements Runnable {
      * @param <T> the type argument of {@link RequestTask}.
      */
     <T> void submit(RequestTask<T> task) {
-        int status = this.status;
+        RuntimeException rejected = null;
 
-        if (status == DISPOSE) {
-            // Cancel and no need clear queue because it should be cleared by other one.
-            task.cancel(requireDisposed());
-            return;
-        }
-
-        // Prev task may be completing before queue offer, so queue may be idle now.
-        if (!queue.offer(task)) {
-            task.cancel(new IllegalStateException("Request queue is full"));
-            return;
-        }
-
-        if (STATUS_UPDATER.compareAndSet(this, IDLE, ACTIVE)) {
-            // Try execute if queue is idle.
-            run();
-        } else {
-            // Check dispose again after offer success and not idle.
-            status = this.status;
-
+        lock.lock();
+        try {
             if (status == DISPOSE) {
-                // Disposed, should clear queue because an element has just been offered to the queue.
-                cancelAll(requireDisposed());
+                rejected = requireDisposed();
+            } else if (status == ACTIVE) {
+                if (queue.offer(task)) {
+                    return;
+                }
+                rejected = new IllegalStateException("Request queue is full");
+            } else {
+                // The queue is always empty when it is idle, so the task can run directly.
+                status = ACTIVE;
             }
+        } finally {
+            lock.unlock();
+        }
+
+        if (rejected != null) {
+            task.cancel(rejected);
+            return;
+        }
+
+        task.run();
+
+        if (task.isCancelled()) {
+            // The task did not start an exchange, so nothing else would continue the queue.
+            run();
         }
     }
 
@@ -140,8 +155,29 @@ final class RequestQueue extends ActiveStatus implements Runnable {
     }
 
     void dispose() {
-        STATUS_UPDATER.set(this, DISPOSE);
-        cancelAll(requireDisposed());
+        List<RequestTask<?>> waiting = new ArrayList<>();
+        RuntimeException e;
+
+        lock.lock();
+        try {
+            status = DISPOSE;
+            e = requireDisposed();
+
+            RequestTask<?> task;
+
+            while ((task = queue.poll()) != null) {
+                waiting.add(task);
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        for (RequestTask<?> task : waiting) {
+            // A task that its subscriber cancelled has already released its resources.
+            if (!task.isCancelled()) {
+                task.cancel(e);
+            }
+        }
     }
 
     private RuntimeException requireDisposed() {
@@ -163,13 +199,5 @@ final class RequestQueue extends ActiveStatus implements Runnable {
         }
 
         return disposed;
-    }
-
-    private void cancelAll(RuntimeException e) {
-        RequestTask<?> task;
-
-        while ((task = queue.poll()) != null) {
-            task.cancel(e);
-        }
     }
 }
