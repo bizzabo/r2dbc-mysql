@@ -16,6 +16,7 @@ Changes to the driver compared with upstream:
 | Change | Upstream reference | Status |
 |--------|--------------------|--------|
 | `RequestQueue` is thread-safe: concurrent queries on one connection are no longer lost or run at the same time, and closing a connection fails every waiting query once | [Issue 354](https://github.com/asyncer-io/r2dbc-mysql/issues/354) | Not fixed upstream |
+| Cancelling a query while it starts no longer leaves its connection waiting for a response that never comes | [Pull request 348](https://github.com/asyncer-io/r2dbc-mysql/pull/348) | Open upstream |
 
 Everything below this section, as well as [MAINTAINING.md](MAINTAINING.md), is upstream's documentation and refers to upstream's artifacts.
 
