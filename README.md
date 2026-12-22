@@ -15,7 +15,7 @@ Changes to the driver compared with upstream:
 
 | Change | Upstream reference | Status |
 |--------|--------------------|--------|
-| None yet: the driver code is identical to upstream 1.4.3 | - | - |
+| Cancelling a query while it starts no longer leaves its connection waiting for a response that never comes | [Pull request 348](https://github.com/asyncer-io/r2dbc-mysql/pull/348) | Open upstream |
 
 Everything below this section, as well as [MAINTAINING.md](MAINTAINING.md), is upstream's documentation and refers to upstream's artifacts.
 
