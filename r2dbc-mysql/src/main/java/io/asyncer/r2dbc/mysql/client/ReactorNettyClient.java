@@ -235,6 +235,13 @@ final class ReactorNettyClient implements Client {
         });
     }
 
+    @Override
+    public void whenExchangeWaits(Runnable action) {
+        requireNonNull(action, "action must not be null");
+
+        requestQueue.whenTaskWaits(action);
+    }
+
     private <T> Flux<T> executeQueuedExchange(Flux<T> responses, Runnable dispose, Runnable cancel) {
         Mono<Void> acquire = Mono.<Void>create(sink ->
             requestQueue.submit(RequestTask.wrap(sink, null))

@@ -66,6 +66,11 @@ final class RequestQueue extends ActiveStatus implements Runnable {
 
     private final ReentrantLock lock = new ReentrantLock();
 
+    /**
+     * What to do when a task starts to wait for the current exchange. Guarded by {@link #lock}.
+     */
+    private final List<Runnable> waitingActions = new ArrayList<>();
+
     @Nullable
     private volatile RuntimeException disposed;
 
@@ -84,6 +89,7 @@ final class RequestQueue extends ActiveStatus implements Runnable {
                     return;
                 }
 
+                waitingActions.clear();
                 task = queue.poll();
 
                 if (task == null) {
@@ -112,19 +118,21 @@ final class RequestQueue extends ActiveStatus implements Runnable {
      */
     <T> void submit(RequestTask<T> task) {
         RuntimeException rejected = null;
+        // Not null if the task has to wait.
+        List<Runnable> actions = null;
 
         lock.lock();
         try {
             if (status == DISPOSE) {
                 rejected = requireDisposed();
-            } else if (status == ACTIVE) {
-                if (queue.offer(task)) {
-                    return;
-                }
-                rejected = new IllegalStateException("Request queue is full");
-            } else {
+            } else if (status != ACTIVE) {
                 // The queue is always empty when it is idle, so the task can run directly.
                 status = ACTIVE;
+            } else if (queue.offer(task)) {
+                actions = new ArrayList<>(waitingActions);
+                waitingActions.clear();
+            } else {
+                rejected = new IllegalStateException("Request queue is full");
             }
         } finally {
             lock.unlock();
@@ -135,12 +143,41 @@ final class RequestQueue extends ActiveStatus implements Runnable {
             return;
         }
 
+        if (actions != null) {
+            actions.forEach(Runnable::run);
+            return;
+        }
+
         task.run();
 
         if (task.isCancelled()) {
             // The task did not start an exchange, so nothing else would continue the queue.
             run();
         }
+    }
+
+    /**
+     * Runs an action once a task waits for the current exchange: immediately if one waits already, never if the
+     * current exchange ends first.
+     *
+     * @param action the action, must not block
+     */
+    void whenTaskWaits(Runnable action) {
+        lock.lock();
+        try {
+            if (status != ACTIVE) {
+                return;
+            }
+
+            if (queue.isEmpty()) {
+                waitingActions.add(action);
+                return;
+            }
+        } finally {
+            lock.unlock();
+        }
+
+        action.run();
     }
 
     /**
@@ -162,6 +199,7 @@ final class RequestQueue extends ActiveStatus implements Runnable {
         try {
             status = DISPOSE;
             e = requireDisposed();
+            waitingActions.clear();
 
             RequestTask<?> task;
 

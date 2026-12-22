@@ -159,6 +159,39 @@ class RequestQueueTest {
     }
 
     @Test
+    void whenTaskWaits() {
+        RequestQueue queue = new RequestQueue();
+        AtomicInteger actions = new AtomicInteger();
+
+        queue.whenTaskWaits(actions::incrementAndGet);
+        submit(queue);
+        submit(queue);
+        assertThat(actions).as("an idle queue has no exchange to wait for").hasValue(0);
+
+        queue.whenTaskWaits(actions::incrementAndGet);
+        assertThat(actions).as("a task waits already").hasValue(1);
+
+        queue.run();
+        queue.whenTaskWaits(actions::incrementAndGet);
+        assertThat(actions).as("no task waits yet").hasValue(1);
+        submit(queue);
+        submit(queue);
+        assertThat(actions).as("runs once").hasValue(2);
+
+        queue.run();
+        queue.run();
+        queue.whenTaskWaits(actions::incrementAndGet);
+        queue.run();
+        submit(queue);
+        submit(queue);
+        assertThat(actions).as("the exchange ended before another task waited").hasValue(2);
+    }
+
+    private static void submit(RequestQueue queue) {
+        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(sink, 1))).subscribe();
+    }
+
+    @Test
     void keeping() {
         RequestQueue queue = new RequestQueue();
         assertThat(queue.keeping(1)).isEqualTo(1L);

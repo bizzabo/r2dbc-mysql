@@ -21,6 +21,7 @@ import io.asyncer.r2dbc.mysql.client.Client;
 import io.asyncer.r2dbc.mysql.client.FluxExchangeable;
 import io.asyncer.r2dbc.mysql.message.server.ServerMessage;
 import io.r2dbc.spi.IsolationLevel;
+import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -30,6 +31,8 @@ import java.util.Iterator;
  * Exposes package-private query flows to the cancellation tests in the client package.
  */
 public final class QueryCancellationTestSupport {
+
+    public static final Duration UNREAD_RESULT_TIMEOUT = Duration.ofSeconds(1);
 
     /**
      * A context that looks up prepared statements in the given cache.
@@ -71,6 +74,13 @@ public final class QueryCancellationTestSupport {
                 return bindings.next();
             }
         });
+    }
+
+    /**
+     * Runs a query the way statements do: one window of messages per result.
+     */
+    public static Flux<Flux<ServerMessage>> results(Client client, String sql) {
+        return QueryFlow.execute(client, sql);
     }
 
     private QueryCancellationTestSupport() {

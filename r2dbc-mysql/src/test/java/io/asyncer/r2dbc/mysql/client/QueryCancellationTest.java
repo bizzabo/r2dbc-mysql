@@ -29,26 +29,43 @@ import io.asyncer.r2dbc.mysql.message.client.PreparedExecuteMessage;
 import io.asyncer.r2dbc.mysql.message.client.TextQueryMessage;
 import io.asyncer.r2dbc.mysql.message.server.CompleteMessage;
 import io.asyncer.r2dbc.mysql.message.server.DecodeContext;
+import io.asyncer.r2dbc.mysql.message.server.ErrorMessage;
 import io.asyncer.r2dbc.mysql.message.server.ServerMessage;
 import io.asyncer.r2dbc.mysql.message.server.ServerMessageDecoder;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.util.AbstractReferenceCounted;
+import io.netty.util.ReferenceCountUtil;
+import io.netty.util.ReferenceCounted;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.reactivestreams.Subscriber;
+import org.reactivestreams.Subscription;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.netty.Connection;
 import reactor.netty.NettyInbound;
 import reactor.netty.NettyOutbound;
+import reactor.test.StepVerifier;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
+import static io.asyncer.r2dbc.mysql.QueryCancellationTestSupport.UNREAD_RESULT_TIMEOUT;
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -58,8 +75,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * Cancels client-prepared and server-prepared queries at fixed points, and checks that the next query on the same
- * connection still runs. Everything happens on the test thread: the test plays the server.
+ * connection still runs. Messages are sent and received on the test thread: the test plays the server.
  */
+@Timeout(30)
 class QueryCancellationTest {
 
     private static final CompleteMessage DONE = () -> true;
@@ -67,6 +85,13 @@ class QueryCancellationTest {
     private static final String SQL = "SELECT 2";
 
     private static final int STATEMENT_ID = 7;
+
+    /**
+     * More messages than {@code windowUntil} reads ahead (256), fewer than the client buffers (512).
+     */
+    private static final int LARGE = 300;
+
+    private static final int SUBSCRIBE_RACES = 5000;
 
     private final Sinks.Many<Object> inbound = Sinks.many().unicast().onBackpressureBuffer();
 
@@ -84,10 +109,13 @@ class QueryCancellationTest {
 
     private EmbeddedChannel channel;
 
+    private VirtualTimeScheduler time;
+
     private ReactorNettyClient client;
 
     @BeforeEach
     void connect() {
+        time = VirtualTimeScheduler.getOrSet();
         channel = new EmbeddedChannel();
         context = QueryCancellationTestSupport.context(prepareCache);
 
@@ -115,6 +143,7 @@ class QueryCancellationTest {
     @AfterEach
     void disconnect() {
         channel.finishAndReleaseAll();
+        VirtualTimeScheduler.reset();
     }
 
     @Test
@@ -173,6 +202,201 @@ class QueryCancellationTest {
         assertNextQueryRan();
     }
 
+    /**
+     * An operator that is cancelled while it receives a result drops it. The driver reads ahead by 256 messages only,
+     * so nobody would read the rest.
+     */
+    @Test
+    void unreadResultIsDiscardedWhenNextQueryWaits() {
+        takeFirstResult();
+        List<Row> rows = serverSendsRows(LARGE);
+        assertNextQueryWaits();
+        serverSends(DONE);
+
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT);
+
+        assertNextQueryRan();
+        assertThat(rows).allMatch(row -> row.refCnt() == 0);
+    }
+
+    @Test
+    void nextQueryDiscardsResultThatWasUnreadForLong() {
+        takeFirstResult();
+        serverSendsRows(LARGE);
+        serverSends(DONE);
+        time.advanceTimeBy(Duration.ofMinutes(1));
+
+        assertNextQueryWaits();
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT);
+
+        assertNextQueryRan();
+    }
+
+    @Test
+    void discardedResultFailsLateReader() {
+        Flux<ServerMessage> result = takeFirstResult();
+        serverSendsRows(LARGE);
+        assertNextQueryWaits();
+        serverSends(DONE);
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT);
+
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        result.subscribe(message -> { }, error::set);
+        assertThat(error.get()).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void unreadResultIsKeptWhileNoQueryWaits() {
+        Flux<ServerMessage> result = takeFirstResult();
+        serverSendsRows(LARGE);
+        serverSends(DONE);
+        time.advanceTimeBy(Duration.ofMinutes(1));
+
+        StepVerifier.create(result.doOnNext(ReferenceCountUtil::release))
+            .expectNextCount(LARGE + 2)
+            .verifyComplete();
+        assertNextQueryRuns();
+    }
+
+    @Test
+    void resultReadInTimeIsNotDiscarded() {
+        Flux<ServerMessage> result = takeFirstResult();
+        serverSendsRows(LARGE);
+        assertNextQueryWaits();
+        time.advanceTimeBy(UNREAD_RESULT_TIMEOUT.minusMillis(1));
+
+        List<ServerMessage> received = new ArrayList<>();
+        result.doOnNext(ReferenceCountUtil::release).subscribe(received::add);
+        time.advanceTimeBy(Duration.ofMinutes(1));
+        serverSends(DONE);
+
+        assertThat(received).hasSize(LARGE + 2);
+        assertNextQueryRan();
+    }
+
+    @Test
+    void smallUnreadResultDoesNotHoldBackNextQuery() {
+        Flux<ServerMessage> result = takeFirstResult();
+        serverSendsRows(2);
+        assertNextQueryWaits();
+        serverSends(DONE);
+        assertNextQueryRan();
+        time.advanceTimeBy(Duration.ofMinutes(1));
+
+        StepVerifier.create(result.doOnNext(ReferenceCountUtil::release)).expectNextCount(4).verifyComplete();
+    }
+
+    @Test
+    void unreadErrorIsKept() {
+        AtomicReference<Flux<ServerMessage>> result = new AtomicReference<>();
+        QueryCancellationTestSupport.results(client, SQL).next().subscribe(result::set);
+        assertNextQueryWaits();
+
+        serverSends(new ServerMessageDecoder().decode(
+            Unpooled.buffer().writeByte(0xFF).writeShortLE(1064).writeBytes("#42000Oops".getBytes(US_ASCII)),
+            context, DecodeContext.command()));
+        time.advanceTimeBy(Duration.ofMinutes(1));
+
+        StepVerifier.create(result.get())
+            .assertNext(message -> assertThat(message).isInstanceOf(ErrorMessage.class))
+            .verifyComplete();
+        assertNextQueryRan();
+    }
+
+    @Test
+    void remainingResultsAreDiscardedAfterTheFirstIsRead() {
+        List<ServerMessage> received = new ArrayList<>();
+        takeFirstResult().doOnNext(ReferenceCountUtil::release).subscribe(received::add);
+        serverSendsRows(LARGE);
+        assertNextQueryWaits();
+
+        serverSends((CompleteMessage) () -> false);
+        List<Row> rows = serverSendsRows(LARGE);
+        serverSends(DONE);
+
+        assertThat(received).hasSize(LARGE + 2);
+        assertThat(rows).allMatch(row -> row.refCnt() == 0);
+        assertNextQueryRan();
+    }
+
+    @Test
+    void queryCancelledBeforeItsFirstRow() {
+        QueryCancellationTestSupport.results(client, SQL).subscribe().dispose();
+        List<Row> rows = serverSendsRows(LARGE);
+        assertNextQueryWaits();
+
+        serverSends(DONE);
+
+        assertNextQueryRan();
+        assertThat(rows).allMatch(row -> row.refCnt() == 0);
+    }
+
+    /**
+     * Reactor's {@code windowUntil} can lose a cancellation that arrives while it subscribes, so this one is a race.
+     */
+    @Test
+    void queryCancelledWhileSubscribing() throws Exception {
+        ExecutorService canceller = Executors.newSingleThreadExecutor(r -> new Thread(r, "canceller"));
+
+        try {
+            for (int i = 0; i < SUBSCRIBE_RACES; i++) {
+                AtomicReference<Subscription> subscription = new AtomicReference<>();
+                long spins = i % 200;
+                Future<?> cancelled = canceller.submit(() -> {
+                    Subscription s;
+
+                    while ((s = subscription.get()) == null) {
+                        Thread.yield();
+                    }
+                    for (long j = 0; j < spins; j++) {
+                        Thread.yield();
+                    }
+                    s.cancel();
+                });
+
+                QueryCancellationTestSupport.results(client, SQL).doOnSubscribe(subscription::set).subscribe();
+                cancelled.get(5, TimeUnit.SECONDS);
+
+                if (!sent.isEmpty()) {
+                    serverSends(DONE);
+                }
+                assertNextQueryRuns();
+                sent.clear();
+                nextResults.clear();
+                nextCompleted = false;
+            }
+        } finally {
+            canceller.shutdownNow();
+        }
+    }
+
+    /**
+     * Takes the first result and cancels the rest, like {@code Mono.from(statement.execute())}, but does not read it.
+     */
+    private Flux<ServerMessage> takeFirstResult() {
+        AtomicReference<Flux<ServerMessage>> result = new AtomicReference<>();
+
+        QueryCancellationTestSupport.results(client, SQL).next().subscribe(result::set);
+        serverSendsRows(1).forEach(row -> assertThat(row.refCnt()).isEqualTo(1));
+        assertThat(result.get()).isNotNull();
+
+        return result.get();
+    }
+
+    private List<Row> serverSendsRows(int count) {
+        List<Row> rows = new ArrayList<>(count);
+
+        for (int i = 0; i < count; i++) {
+            Row row = new Row();
+            rows.add(row);
+            serverSends(row);
+            // Like Netty, which releases its own reference after the client has retained the message.
+            row.release();
+        }
+
+        return rows;
+    }
+
     private void subscribePreparedQuery() {
         client.exchange(QueryCancellationTestSupport.preparedQuery(client, SQL))
             .doOnSubscribe(s -> query.update(s::cancel))
@@ -216,6 +440,18 @@ class QueryCancellationTest {
         serverSends(DONE);
         assertThat(nextResults).containsExactly(DONE);
         assertThat(nextCompleted).isTrue();
+    }
+
+    private static final class Row extends AbstractReferenceCounted implements ServerMessage {
+
+        @Override
+        public ReferenceCounted touch(Object hint) {
+            return this;
+        }
+
+        @Override
+        protected void deallocate() {
+        }
     }
 
     private static final class HookedPrepareCache implements PrepareCache {

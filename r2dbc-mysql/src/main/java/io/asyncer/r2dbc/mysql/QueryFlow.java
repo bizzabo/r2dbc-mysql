@@ -65,7 +65,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 /**
  * A message flow considers both of parameterized and text queries, such as {@link TextParameterizedStatement},
@@ -75,9 +74,6 @@ import java.util.function.Predicate;
 final class QueryFlow {
 
     static final InternalLogger logger = InternalLoggerFactory.getInstance(QueryFlow.class);
-
-    // Metadata EOF message will be not receive in here.
-    private static final Predicate<ServerMessage> RESULT_DONE = message -> message instanceof CompleteMessage;
 
     private static final Consumer<ServerMessage> EXECUTE_VOID = message -> {
         if (message instanceof ErrorMessage) {
@@ -118,8 +114,8 @@ final class QueryFlow {
             }
 
             // Note: the prepared SQL may not be sent when the cache matches.
-            return client.exchange(new PrepareExchangeable(client, sql, bindings.iterator(), fetchSize))
-                .windowUntil(RESULT_DONE);
+            return ResultSplitter.split(client,
+                client.exchange(new PrepareExchangeable(client, sql, bindings.iterator(), fetchSize)));
         });
     }
 
@@ -143,8 +139,8 @@ final class QueryFlow {
                 return Flux.empty();
             }
 
-            return client.exchange(new TextQueryExchangeable(query, returning, bindings.iterator()))
-                .windowUntil(RESULT_DONE);
+            return ResultSplitter.split(client,
+                client.exchange(new TextQueryExchangeable(query, returning, bindings.iterator())));
         });
     }
 
@@ -158,7 +154,7 @@ final class QueryFlow {
      * @return the messages received in response to this exchange.
      */
     static Flux<Flux<ServerMessage>> execute(Client client, String sql) {
-        return Flux.defer(() -> execute0(client, sql).windowUntil(RESULT_DONE));
+        return Flux.defer(() -> ResultSplitter.split(client, execute0(client, sql)));
     }
 
     /**
@@ -177,10 +173,10 @@ final class QueryFlow {
                 case 0:
                     return Flux.empty();
                 case 1:
-                    return execute0(client, statements.get(0)).windowUntil(RESULT_DONE);
+                    return ResultSplitter.split(client, execute0(client, statements.get(0)));
                 default:
-                    return client.exchange(new MultiQueryExchangeable(statements.iterator()))
-                        .windowUntil(RESULT_DONE);
+                    return ResultSplitter.split(client,
+                        client.exchange(new MultiQueryExchangeable(statements.iterator())));
             }
         });
     }
