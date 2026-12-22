@@ -1,0 +1,94 @@
+name: Publish
+
+on:
+  # Never add pull_request here: this workflow can write to our Maven repository.
+  push:
+    branches: ["master"]
+
+permissions: {}
+
+env:
+  # Makes ./mvnw retry its download of Maven.
+  WGETRC: .github/wgetrc
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  # Runs Maven and the tests without access to AWS.
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Set up Temurin 8
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 8
+          cache: maven
+          # The unit test workflow saves this cache, with the plugins that pull requests need.
+          cache-read-only: true
+      - name: Build and test
+        run: ./mvnw -B -ntp -pl r2dbc-mysql -am package
+      - name: Prepare the files to publish
+        run: |
+          version=$(sed -n 's/^version=//p' r2dbc-mysql/target/maven-archiver/pom.properties)
+          jar="r2dbc-mysql/target/r2dbc-mysql-$version"
+          ./mvnw -B -ntp -N org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+            -DrepositoryId=staging "-Durl=file://$PWD/staging" -DpomFile=r2dbc-mysql/pom.xml \
+            "-Dfile=$jar.jar" "-Dsources=$jar-sources.jar" "-Djavadoc=$jar-javadoc.jar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-files
+          path: staging
+          if-no-files-found: error
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    # Only master can use this environment. It holds the secrets, and AWS only accepts jobs that run in it.
+    environment: maven-publish
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.upload.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-files
+          path: staging
+      - name: Get temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.MAVEN_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ secrets.MAVEN_S3_REGION }}
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+      - name: Upload
+        id: upload
+        env:
+          MAVEN_S3_BUCKET: ${{ secrets.MAVEN_S3_BUCKET }}
+          MAVEN_S3_PREFIX: ${{ secrets.MAVEN_S3_PREFIX }}
+        run: ./.github/scripts/upload_to_s3.sh staging
+
+  tag:
+    needs: upload
+    if: ${{ !endsWith(needs.upload.outputs.version, '-SNAPSHOT') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: r2dbc-mysql-${{ needs.upload.outputs.version }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"

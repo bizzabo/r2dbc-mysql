@@ -9,6 +9,7 @@
 - **Base:** upstream release `r2dbc-mysql-1.4.3`. Java packages and the public API are unchanged.
 - **Coordinates:** `com.bizzabo:r2dbc-mysql`, versioned `<upstream version>-bz.<n>`. These artifacts are not published to Maven Central.
 - **Branches:** `master` is the only maintained branch. New upstream releases are merged into it by tag.
+- **Releases:** every merge to `master` publishes the version in `r2dbc-mysql/pom.xml` to Bizzabo's own Maven repository. A version without `-SNAPSHOT` is a release: it is also tagged, and can't be published again with other content.
 - **Contributions:** please report issues and send pull requests upstream. Pull requests from other forks are not built or merged here.
 
 Changes to the driver compared with upstream:
