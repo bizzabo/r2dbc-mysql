@@ -17,13 +17,13 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.asyncer</groupId>
+  <groupId>com.bizzabo</groupId>
   <artifactId>r2dbc-mysql</artifactId>
-  <version>1.4.3</version>
+  <version>1.4.3-bz.1-SNAPSHOT</version>
 
-  <name>Reactive Relational Database Connectivity - MySQL</name>
-  <url>https://github.com/asyncer-io/r2dbc-mysql</url>
-  <description>R2DBC MySQL Implementation</description>
+  <name>Reactive Relational Database Connectivity - MySQL (Bizzabo patched fork)</name>
+  <url>https://github.com/bizzabo/r2dbc-mysql</url>
+  <description>R2DBC MySQL Implementation, a patched fork of io.asyncer:r2dbc-mysql</description>
 
   <licenses>
     <license>
@@ -58,10 +58,10 @@
 
   <inceptionYear>2018</inceptionYear>
   <scm>
-    <connection>scm:git:git://github.com/asyncer-io/r2dbc-mysql.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/asyncer-io/r2dbc-mysql.git</developerConnection>
-    <url>https://github.com/asyncer-io/r2dbc-mysql</url>
-    <tag>r2dbc-mysql-1.4.3</tag>
+    <connection>scm:git:git://github.com/bizzabo/r2dbc-mysql.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/bizzabo/r2dbc-mysql.git</developerConnection>
+    <url>https://github.com/bizzabo/r2dbc-mysql</url>
+    <tag>HEAD</tag>
   </scm>
 
   <properties>
@@ -82,7 +82,7 @@
     <mockito.version>4.11.0</mockito.version>
     <mysql.version>8.3.0</mysql.version>
     <mariadb.version>3.3.3</mariadb.version>
-    <testcontainers.version>1.21.0</testcontainers.version>
+    <testcontainers.version>1.21.4</testcontainers.version>
     <hikari-cp.version>4.0.3</hikari-cp.version>
     <spring-framework.version>5.3.32</spring-framework.version>
     <jackson.version>2.16.1</jackson.version>

@@ -1,5 +1,26 @@
 # Reactive Relational Database Connectivity MySQL Implementation
 
+> [!IMPORTANT]
+> **This is a patched fork of [asyncer-io/r2dbc-mysql](https://github.com/asyncer-io/r2dbc-mysql), maintained by Bizzabo for its own use.**
+> It is not affiliated with or endorsed by asyncer.io. If you are looking for the MySQL driver, use the upstream project and its `io.asyncer:r2dbc-mysql` artifacts on Maven Central.
+
+## About this fork
+
+- **Base:** upstream release `r2dbc-mysql-1.4.3`. Java packages and the public API are unchanged.
+- **Coordinates:** `com.bizzabo:r2dbc-mysql`, versioned `<upstream version>-bz.<n>`. These artifacts are not published to Maven Central.
+- **Branches:** `master` is the only maintained branch. New upstream releases are merged into it by tag.
+- **Contributions:** please report issues and send pull requests upstream. Pull requests from other forks are not built or merged here.
+
+Changes to the driver compared with upstream:
+
+| Change | Upstream reference | Status |
+|--------|--------------------|--------|
+| None yet: the driver code is identical to upstream 1.4.3 | - | - |
+
+Everything below this section, as well as [MAINTAINING.md](MAINTAINING.md), is upstream's documentation and refers to upstream's artifacts.
+
+---
+
 ![Maven Central](https://img.shields.io/maven-central/v/io.asyncer/r2dbc-mysql?color=blue)
 ![LICENSE](https://img.shields.io/github/license/asyncer-io/r2dbc-mysql)
 
