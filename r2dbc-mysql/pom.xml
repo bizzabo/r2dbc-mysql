@@ -86,7 +86,6 @@
     <hikari-cp.version>4.0.3</hikari-cp.version>
     <spring-framework.version>5.3.32</spring-framework.version>
     <jackson.version>2.16.1</jackson.version>
-    <mbr.version>0.4.0.RELEASE</mbr.version>
     <jsr305.version>3.0.2</jsr305.version>
     <zstd-jni.version>1.5.5-11</zstd-jni.version>
     <java-annotations.version>24.1.0</java-annotations.version>
@@ -334,7 +333,7 @@
           <dependency>
             <groupId>io.asyncer</groupId>
             <artifactId>build-tools</artifactId>
-            <version>INTERNAL</version>
+            <version>INTERNAL-SNAPSHOT</version>
           </dependency>
         </dependencies>
       </plugin>
@@ -478,12 +477,6 @@
       <id>jmh</id>
       <dependencies>
         <dependency>
-          <groupId>com.github.mp911de.microbenchmark-runner</groupId>
-          <artifactId>microbenchmark-runner-junit5</artifactId>
-          <version>${mbr.version}</version>
-          <scope>test</scope>
-        </dependency>
-        <dependency>
           <groupId>org.openjdk.jmh</groupId>
           <artifactId>jmh-core</artifactId>
           <version>${jmh.version}</version>
@@ -559,13 +552,6 @@
       </build>
     </profile>
   </profiles>
-
-  <repositories>
-    <repository>
-      <id>jitpack.io</id>
-      <url>https://jitpack.io</url>
-    </repository>
-  </repositories>
 
   <distributionManagement>
     <snapshotRepository>
