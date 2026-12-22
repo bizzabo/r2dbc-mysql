@@ -21,5 +21,6 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.asyncer</groupId>
   <artifactId>build-tools</artifactId>
-  <version>INTERNAL</version>
+  <!-- A snapshot version, because dependency checksum verification skips snapshots and this module is built locally. -->
+  <version>INTERNAL-SNAPSHOT</version>
 </project>
