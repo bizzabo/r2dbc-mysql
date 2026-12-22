@@ -132,6 +132,32 @@ class RequestQueueTest {
         assertThat(sources).extracting(Disposable::isDisposed).containsOnly(true);
     }
 
+    /**
+     * The caller already released the message of the task it cancelled, and releasing it again throws. That must not
+     * keep the other tasks from failing.
+     */
+    @Test
+    void disposeAfterCallerCancelledWaitingTask() {
+        RequestQueue queue = new RequestQueue();
+        IntegerData cancelled = new IntegerData(1);
+        IntegerData waiting = new IntegerData(2);
+        AtomicInteger errors = new AtomicInteger();
+
+        // This exchange never completes, so the next two have to wait.
+        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(sink, 0))).subscribe();
+        Disposable caller = Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(cancelled, sink, 0)))
+            .subscribe();
+        Mono.<Integer>create(sink -> queue.submit(RequestTask.wrap(waiting, sink, 0)))
+            .subscribe(ignored -> { }, e -> errors.incrementAndGet());
+        caller.dispose();
+
+        queue.dispose();
+
+        assertThat(cancelled).hasValue(0);
+        assertThat(waiting).hasValue(0);
+        assertThat(errors).hasValue(1);
+    }
+
     @Test
     void keeping() {
         RequestQueue queue = new RequestQueue();
