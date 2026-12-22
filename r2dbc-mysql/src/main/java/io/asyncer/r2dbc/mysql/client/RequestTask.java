@@ -19,8 +19,9 @@ package io.asyncer.r2dbc.mysql.client;
 import io.asyncer.r2dbc.mysql.message.client.ClientMessage;
 import org.jetbrains.annotations.Nullable;
 import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.MonoSink;
+
+import java.util.function.BooleanSupplier;
 
 /**
  * A task for execute, propagate errors and release resources.
@@ -38,12 +39,15 @@ final class RequestTask<T> {
 
     private final T supplier;
 
+    private final BooleanSupplier abandoned;
+
     private volatile boolean isCancelled;
 
-    private RequestTask(@Nullable Disposable disposable, MonoSink<T> sink, T supplier) {
+    private RequestTask(@Nullable Disposable disposable, MonoSink<T> sink, T supplier, BooleanSupplier abandoned) {
         this.disposable = disposable;
         this.sink = sink;
         this.supplier = supplier;
+        this.abandoned = abandoned;
     }
 
     void run() {
@@ -64,6 +68,13 @@ final class RequestTask<T> {
         return isCancelled;
     }
 
+    /**
+     * If nobody is interested in this task anymore. An abandoned task still has to run, unless it is cancelled as well.
+     */
+    boolean isAbandoned() {
+        return isCancelled || abandoned.getAsBoolean();
+    }
+
     private void cancel0() {
         if (disposable != null) {
             disposable.dispose();
@@ -74,42 +85,22 @@ final class RequestTask<T> {
     static <T> RequestTask<T> wrap(ClientMessage message, MonoSink<T> sink, T supplier) {
         final RequestTask<T> task;
         if (message instanceof Disposable) {
-            task = new RequestTask<>((Disposable) message, sink, supplier);
+            task = new RequestTask<>((Disposable) message, sink, supplier, () -> false);
         } else {
-            task = new RequestTask<>(null, sink, supplier);
+            task = new RequestTask<>(null, sink, supplier, () -> false);
 
         }
-        sink.onCancel(task::cancel0);
-        return task;
-    }
-
-    static <T> RequestTask<T> wrap(Flux<? extends ClientMessage> messages, MonoSink<T> sink, T supplier) {
-        final RequestTask<T> task =  new RequestTask<>(new DisposableFlux(messages), sink, supplier);
         sink.onCancel(task::cancel0);
         return task;
     }
 
     static <T> RequestTask<T> wrap(MonoSink<T> sink, T supplier) {
-        final RequestTask<T> task = new RequestTask<>(null, sink, supplier);
-        sink.onCancel(task::cancel0);
-        return task;
+        return wrap(sink, supplier, () -> false);
     }
 
-    private static final class DisposableFlux implements Disposable {
-
-        private final Flux<? extends ClientMessage> messages;
-
-        private DisposableFlux(Flux<? extends ClientMessage> messages) {
-            this.messages = messages;
-        }
-
-        @Override
-        public void dispose() {
-            Flux.from(messages).subscribe(it -> {
-                if (it instanceof Disposable) {
-                    ((Disposable) it).dispose();
-                }
-            });
-        }
+    static <T> RequestTask<T> wrap(MonoSink<T> sink, T supplier, BooleanSupplier abandoned) {
+        final RequestTask<T> task = new RequestTask<>(null, sink, supplier, abandoned);
+        sink.onCancel(task::cancel0);
+        return task;
     }
 }

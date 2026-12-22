@@ -70,6 +70,15 @@ public interface Client {
     <T> Flux<T> exchange(FluxExchangeable<T> exchangeable);
 
     /**
+     * Runs an action once another exchange has waited for the active one for the given time. Cancelled exchanges don't
+     * count. Does nothing if the active exchange ends before another one waits. It may have ended when the action runs.
+     *
+     * @param time   how long the other exchange has to wait
+     * @param action the action, must not block
+     */
+    void whenExchangeWaits(Duration time, Runnable action);
+
+    /**
      * Close the connection of the {@link Client} with close request.
      * <p>
      * Notice: should not use it before connection login phase.

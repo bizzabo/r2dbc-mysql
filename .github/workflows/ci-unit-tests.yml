@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Makes ./mvnw retry its download of Maven.
+  WGETRC: .github/wgetrc
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -21,6 +25,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     strategy:
+      # One failing Java version must not cancel the others.
+      fail-fast: false
       matrix:
         java-version: [8, 11, 17, 21]
     name: linux-java-${{ matrix.java-version }}
@@ -42,3 +48,8 @@ jobs:
             set +o pipefail
       - name: ensure no leaks
         run: ./.github/scripts/ensure_no_leak.sh test.log
+      # Integration tests need more Maven plugins than unit tests. Without this step, each of their jobs downloads them
+      # again, because pull requests start from the cache that this workflow saves on master.
+      - name: Add the remaining Maven plugins to the cache
+        if: github.event_name == 'push'
+        run: ./mvnw -B verify -DskipTests -Dmaven.javadoc.skip=true
