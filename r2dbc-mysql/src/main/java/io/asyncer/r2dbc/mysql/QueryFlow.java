@@ -387,6 +387,19 @@ abstract class BaseFluxExchangeable extends FluxExchangeable<ServerMessage> {
     protected abstract void tryNextOrComplete(@Nullable SynchronousSink<ServerMessage> sink);
 
     protected abstract String offendingSql();
+
+    /**
+     * Logs that a request could not be sent. It is not an error if the query was cancelled just as it started.
+     *
+     * @param result why the request could not be sent.
+     */
+    protected final void logEmitFailure(Sinks.EmitResult result) {
+        if (isDisposed() || result == Sinks.EmitResult.FAIL_CANCELLED) {
+            QueryFlow.logger.debug("Request not sent, its query was cancelled: {}", result);
+        } else {
+            QueryFlow.logger.error("Emit request failed due to {}", result);
+        }
+    }
 }
 
 final class SimpleQueryExchangeable extends BaseFluxExchangeable {
@@ -428,9 +441,7 @@ final class SimpleQueryExchangeable extends BaseFluxExchangeable {
                 return;
             }
 
-            if (result != Sinks.EmitResult.FAIL_CANCELLED) {
-                QueryFlow.logger.error("Emit request failed due to {}", result);
-            }
+            logEmitFailure(result);
         }
 
         if (sink != null) {
@@ -490,7 +501,7 @@ final class TextQueryExchangeable extends BaseFluxExchangeable {
                 return;
             }
 
-            QueryFlow.logger.error("Emit request failed due to {}", result);
+            logEmitFailure(result);
             message.dispose();
         }
 
@@ -514,19 +525,22 @@ final class MultiQueryExchangeable extends BaseFluxExchangeable {
 
     private String current;
 
+    private volatile boolean disposed;
+
     MultiQueryExchangeable(Iterator<String> statements) {
         this.statements = statements;
     }
 
     @Override
     public void dispose() {
+        disposed = true;
         // No particular error condition handling for complete signal.
         requests.tryEmitComplete();
     }
 
     @Override
     public boolean isDisposed() {
-        return requests.scanOrDefault(Scannable.Attr.TERMINATED, Boolean.FALSE);
+        return disposed;
     }
 
     @Override
@@ -543,7 +557,7 @@ final class MultiQueryExchangeable extends BaseFluxExchangeable {
                 return;
             }
 
-            QueryFlow.logger.error("Emit request failed due to {}", result);
+            logEmitFailure(result);
         }
 
         if (sink != null) {

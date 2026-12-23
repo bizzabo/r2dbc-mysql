@@ -246,17 +246,18 @@ final class ReactorNettyClient implements Client {
 
     private <T> Flux<T> executeQueuedExchange(Flux<T> responses, Runnable dispose, Runnable cancel) {
         AtomicBoolean cancelled = new AtomicBoolean();
-        Mono<Void> acquire = Mono.<Void>create(sink ->
-            requestQueue.submit(RequestTask.wrap(sink, null, cancelled::get))
-        ).doOnError(ignored -> dispose.run());
-
         Flux<T> exchange = responses.doOnTerminate(() -> {
             dispose.run();
             requestQueue.run();
         });
+        Mono<Flux<T>> acquire = Mono.<Flux<T>>create(sink ->
+            requestQueue.submit(RequestTask.wrap(sink, exchange, cancelled::get))
+        ).doOnError(ignored -> dispose.run());
 
         // Cancellation must drain acquisition as well as responses to avoid losing an active queue slot.
-        return OperatorUtils.discardOnCancel(acquire.thenMany(exchange))
+        // Not thenMany: it can lose demand which arrives while it switches to the exchange. The cancellation drains by
+        // demand, so losing it would leave the rest of the response unread, and the queue would never advance.
+        return OperatorUtils.discardOnCancel(acquire.flatMapMany(Function.identity()))
             .doOnDiscard(ReferenceCounted.class, ReferenceCounted::release)
             .doOnCancel(() -> {
                 cancelled.set(true);
