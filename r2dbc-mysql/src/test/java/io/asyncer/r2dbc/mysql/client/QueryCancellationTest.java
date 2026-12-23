@@ -45,6 +45,7 @@ import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
@@ -61,6 +62,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
@@ -92,6 +94,8 @@ class QueryCancellationTest {
     private static final int LARGE = 300;
 
     private static final int SUBSCRIBE_RACES = 5000;
+
+    private static final int START_RACES = 20_000;
 
     private final Sinks.Many<Object> inbound = Sinks.many().unicast().onBackpressureBuffer();
 
@@ -399,6 +403,62 @@ class QueryCancellationTest {
             }
         } finally {
             canceller.shutdownNow();
+        }
+    }
+
+    /**
+     * A cancellation asks for the rest of the response, and Reactor's {@code thenMany} can lose demand that arrives while
+     * the query takes its turn in the queue. This one is a race, so the reader asks for messages all the time.
+     */
+    @Test
+    void demandWhileTakingItsTurn() throws Exception {
+        ExecutorService reader = Executors.newSingleThreadExecutor(r -> new Thread(r, "reader"));
+
+        try {
+            for (int i = 0; i < START_RACES; i++) {
+                AtomicReference<Subscription> subscription = new AtomicReference<>();
+                AtomicBoolean started = new AtomicBoolean();
+                AtomicBoolean completed = new AtomicBoolean();
+                Future<Integer> demand = reader.submit(() -> {
+                    Subscription s;
+                    int requested = 0;
+
+                    while ((s = subscription.get()) == null) {
+                        Thread.yield();
+                    }
+                    do {
+                        s.request(1);
+                        requested++;
+                    } while (!started.get() && requested < LARGE);
+
+                    return requested;
+                });
+
+                client.exchange(ExchangeableTestSupport.simpleQuery(SQL)).subscribe(new BaseSubscriber<ServerMessage>() {
+
+                    @Override
+                    protected void hookOnSubscribe(Subscription s) {
+                        subscription.set(s);
+                    }
+
+                    @Override
+                    protected void hookOnNext(ServerMessage message) {
+                        ReferenceCountUtil.release(message);
+                    }
+
+                    @Override
+                    protected void hookOnComplete() {
+                        completed.set(true);
+                    }
+                });
+                started.set(true);
+
+                serverSendsRows(demand.get(5, TimeUnit.SECONDS) - 1);
+                serverSends(DONE);
+                assertThat(completed).as("the query has asked for every message, attempt %d", i).isTrue();
+            }
+        } finally {
+            reader.shutdownNow();
         }
     }
 
