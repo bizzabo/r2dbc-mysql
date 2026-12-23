@@ -551,6 +551,26 @@
         </plugins>
       </build>
     </profile>
+    <profile>
+      <!-- This test reads the log through Logback, which needs Java 11. -->
+      <id>java-8</id>
+      <activation>
+        <jdk>1.8</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration>
+              <testExcludes>
+                <testExclude>io/asyncer/r2dbc/mysql/EmitFailureLogTest.java</testExclude>
+              </testExcludes>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
   </profiles>
 
   <distributionManagement>
