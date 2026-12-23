@@ -18,3 +18,10 @@ same `record` option.
 Then review the diff before committing. Recording keeps the lines of old versions and replaces a hash that no longer
 matches without a warning, so the diff should only add lines. A removed line means that a file we already used has
 changed: do not commit it, and find out why first.
+
+## Release versions
+
+Maven also compares the modules of this build with the list when another module depends on them, unless their version is
+a snapshot. The driver can't be in the list, so a release version would fail in `test-native-image`, which depends on it.
+That is why only `-Pgraalvm` builds that module, and why its
+[workflow](../../.github/workflows/ci-graalvm-tests.yml) builds a release version as a snapshot.
