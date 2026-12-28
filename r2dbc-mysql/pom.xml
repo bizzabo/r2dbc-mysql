@@ -19,7 +19,7 @@
 
   <groupId>com.bizzabo</groupId>
   <artifactId>r2dbc-mysql</artifactId>
-  <version>1.4.3-bz.1-SNAPSHOT</version>
+  <version>1.4.3-bz.1</version>
 
   <name>Reactive Relational Database Connectivity - MySQL (Bizzabo patched fork)</name>
   <url>https://github.com/bizzabo/r2dbc-mysql</url>

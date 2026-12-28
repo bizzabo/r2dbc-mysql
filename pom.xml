@@ -24,7 +24,16 @@
 
   <modules>
     <module>r2dbc-mysql</module>
-    <module>test-native-image</module>
     <module>build-tools</module>
   </modules>
+
+  <profiles>
+    <profile>
+      <id>graalvm</id>
+      <modules>
+        <!-- Not in every build: it depends on r2dbc-mysql, see "Release versions" in .mvn/checksums/README.md. -->
+        <module>test-native-image</module>
+      </modules>
+    </profile>
+  </profiles>
 </project>

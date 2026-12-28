@@ -58,6 +58,10 @@ jobs:
           key: ${{ runner.os }}-prepare-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-prepare-
 
+      # See "Release versions" in .mvn/checksums/README.md.
+      - name: Build a release version as a snapshot
+        run: sed -i -E 's#<version>([0-9.]+-bz\.[0-9]+)</version>#<version>\1-SNAPSHOT</version>#' r2dbc-mysql/pom.xml test-native-image/pom.xml
+
       - name: Build and run native image
         run: |
           echo "JAVA_HOME=$JAVA_HOME"
